@@ -102,12 +102,13 @@ The expected ROI is monotonic in the list (1 > 2 > 3 > ...). The architectural f
 - [x] Structural diagnosis (effective rank, MI ceiling, OOS R², MVO error-maximization)
 - [x] Walk-forward discipline confirmed; single-shot results re-evaluated
 - [x] Factor-Σ + α-shrinkage optimizer (`factor_optimizer.py`) — Sharpe 2.54 at α=0.10
-- [x] Walk-forward GBM vol-target on top (`factor_optimizer_vt.py`) — **Sharpe 2.64 at α=0.10 + VT (BEATS EW 2.56)**
+- [x] Walk-forward GBM vol-target on top (`factor_optimizer_vt.py`) — Sharpe 2.52 at α=0.10 + VT (no lift over no-VT version)
+  - **Note**: earlier draft of this note claimed Sharpe 2.64 with VT. That number was a windowing artifact — the GBM could only refit from ~2021 onwards (chicken-and-egg on the lagged-portfolio-vol feature), so the reported Sharpe was over the last ~17 months only. After fixing the vol-model training with an mvo_expanding train-period proxy, the full-period VT Sharpe is essentially equal to no-VT. **The canonical v1 baseline is the no-VT variant at Sharpe 2.54.**
 - [ ] FF6 + TSMOM data integration
 - [ ] Black-Litterman with R²-calibrated Ω
 - [ ] Final baseline documentation
 
-## Current best baseline (walk-forward, macro-only lookahead)
+## Current baseline-v1 (walk-forward, macro-only lookahead)
 
 | Component | Description |
 |---|---|
@@ -115,8 +116,10 @@ The expected ROI is monotonic in the list (1 > 2 > 3 > ...). The architectural f
 | Σ source | Factor model: SPY (market) + 4 statistical factors from residual PCA; recomputed each rebalance from trailing 252d |
 | Optimizer | Long-only MVO, sum=1, cap=10%, γ=50 |
 | Shrinkage | w_final = 0.10·w_MVO + 0.90·w_EW |
-| Vol target | Walk-forward GBM (17 features incl. VIX term + trailing vols); target σ = EW realized vol |
+| Vol target | Optional reference overlay (no Sharpe lift under walk-forward; not part of canonical v1) |
 
-Test result (2015-01 → 2022-05): **Sharpe 2.64**, ann ret 10.09%, ann vol 3.82%, max DD −2.6%.
+Test result (2015-01 → 2022-05): **Sharpe 2.54**, ann ret 9.22%, ann vol 3.63%, max DD −4.1%.
 
 Reference points: equal_weight 2.56, no-lookahead MVO 2.28, walk-forward Channel-1-only 1.91, strategy-future ceiling 2.80.
+
+The baseline lands ≈ EW (Δ = −0.02 Sharpe) but adds +0.26 Sharpe over no-lookahead MVO. The shrinkage architecture is what prevents Channel 1's MVO error-maximization on noisy μ (which collapses to Sharpe 1.91 without shrinkage).

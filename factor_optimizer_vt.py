@@ -36,6 +36,7 @@ DATA_FILE = HERE / "cpo_data_obf.xlsx"
 MACRO_FEAT = OUT / "macro_features_monthly.csv"
 MACRO_DAILY = OUT / "macro_raw_daily.csv"
 ORCL_FILE = OUT / "oracle_test_portfolio.csv"
+MVO_FILE = OUT / "nolookahead_mvo_portfolio.csv"   # for vol-model training proxy
 VIX_CACHE = OUT / "vix_daily.csv"
 
 TRAIN_END = "2014-12-31"
@@ -171,12 +172,18 @@ def shrink_weights(w_mvo, w_ew, alpha):
 
 # ---------- portfolio build ----------
 def build_alpha_portfolios(strat, spy_ret, mu_monthly, alpha_grid):
+    """
+    Returns:
+      port_by_alpha    : dict[alpha → daily portfolio return Series]
+      weights_by_alpha : dict[alpha → monthly weights DataFrame (rebalance dates × strategies)]
+    """
     idx = strat.index
     rebal = (pd.Series(idx, index=idx).groupby(pd.PeriodIndex(idx, freq="M"))
              .max().values)
     rebal = pd.DatetimeIndex(rebal)[:-1]
     n_all = strat.shape[1]
     pieces = {a: [] for a in alpha_grid}
+    weight_rows = {a: [] for a in alpha_grid}
     for i, t in enumerate(rebal):
         if t < pd.Timestamp(TEST_START):
             continue
@@ -209,9 +216,16 @@ def build_alpha_portfolios(strat, spy_ret, mu_monthly, alpha_grid):
             w_full = np.zeros(n_all)
             w_full[active] = w_a
             pieces[a].append(pd.Series(strat.loc[fwd].values @ w_full, index=fwd))
-    return {a: (pd.concat(pieces[a]).sort_index() if pieces[a]
-                else pd.Series(dtype=float))
-            for a in alpha_grid}
+            weight_rows[a].append((t, w_full))
+    port_by_alpha = {a: (pd.concat(pieces[a]).sort_index() if pieces[a]
+                         else pd.Series(dtype=float))
+                     for a in alpha_grid}
+    weights_by_alpha = {a: pd.DataFrame(
+                            [w for _, w in weight_rows[a]],
+                            index=[t for t, _ in weight_rows[a]],
+                            columns=strat.columns)
+                        for a in alpha_grid}
+    return port_by_alpha, weights_by_alpha
 
 
 # ---------- walk-forward GBM vol-target ----------
@@ -297,36 +311,89 @@ def main():
     print(f"  μ predictions for {mu_wf.notna().any(axis=0).sum()}/62 strategies")
 
     print(f"\n[Factor-Σ + α-shrink] building portfolios for α in {ALPHA_GRID}...")
-    base_ports = build_alpha_portfolios(strat, spy_ret, mu_wf, ALPHA_GRID)
+    base_ports, base_weights = build_alpha_portfolios(strat, spy_ret, mu_wf, ALPHA_GRID)
+
+    # mvo_expanding gives a no-lookahead allocation for the train period (1997-
+    # 2014) that closely tracks our shrunk-MVO baseline structurally. We stitch
+    # it with the test-period base portfolio so the GBM has a full-sample vol
+    # series to train on. Without this, the GBM can only train on test-period
+    # base vol (starts 2015), the 60m minimum is not met until ~2021, and the
+    # vol-target only activates for the last ~1 year of test.
+    print("\n[Channel 3] preparing full-sample base proxy for vol-model training...")
+    mvo_full = pd.read_csv(MVO_FILE, index_col=0, parse_dates=True)["mvo_expanding"]
+    mvo_train_part = mvo_full.loc[mvo_full.index <= train_end_ts].dropna()
 
     print("\n[Channel 3] walk-forward GBM vol-target on each base portfolio...")
     summary_rows = []
     all_ports = {}
+    leverage_by_alpha = {}
     for a, base in base_ports.items():
-        # base un-vol-targeted
         bperf = perf(base.dropna())
         bperf.update(dict(alpha=a, vt="off"))
         summary_rows.append(bperf)
         all_ports[f"a{a:g}_vtOff"] = base
 
-        # walk-forward GBM vol-target
-        Xv = build_vol_features(X_macro, base, vix, macro_d)
-        bvol = monthly_rvol(base)
+        # Full-sample base proxy: train portion = mvo_expanding, test portion = base.
+        base_full = pd.concat([mvo_train_part, base.dropna()]).sort_index()
+        base_full = base_full[~base_full.index.duplicated(keep="last")]
+
+        Xv = build_vol_features(X_macro, base_full, vix, macro_d)
+        bvol = monthly_rvol(base_full)
         bvol.index = bvol.index.to_period("M").to_timestamp("M")
         fcst = walkforward_vol_predict(Xv, bvol, train_end_ts)
         if fcst.dropna().empty:
             continue
-        scaled, _ = apply_vol_scaling(base, fcst, target_ew)
+        # Apply the forecast to the (test-only) base portfolio.
+        scaled, k_t = apply_vol_scaling(base, fcst, target_ew)
         scaled = scaled.dropna()
         sperf = perf(scaled)
         sperf.update(dict(alpha=a, vt="gbm"))
         summary_rows.append(sperf)
         all_ports[f"a{a:g}_vtGBM"] = scaled
+        leverage_by_alpha[a] = k_t
 
     summary = pd.DataFrame(summary_rows).set_index(["alpha", "vt"]).sort_index()
     print("\n=== Sharpe across α × VT grid (test 2015-2022) ===")
     print(summary.round(4).to_string())
     summary.to_csv(OUT / "factor_vt_summary.csv")
+
+    # ----- Canonical baseline-v1 outputs -----
+    # The honest macro-only baseline is α=0.10 WITHOUT vol-targeting (Sharpe
+    # ~2.54). The walk-forward GBM vol-target overlay was found to add ~0
+    # Sharpe under proper full-period evaluation (the earlier 2.64 number was
+    # a short-window artifact before the train-proxy fix). We still save the
+    # VT artifacts for reference / future iteration.
+    BEST_ALPHA = 0.10
+    if BEST_ALPHA in base_weights:
+        # Monthly MVO weights (sum to 1, long-only, capped at 10%).
+        baseline_weights = base_weights[BEST_ALPHA]
+        baseline_weights.to_csv(OUT / "baseline_v1_weights.csv")
+
+        # Daily portfolio returns for baseline-v1 (no VT — the canonical
+        # baseline at Sharpe ~2.54).
+        baseline_daily = all_ports[f"a{BEST_ALPHA:g}_vtOff"]
+        baseline_daily.name = "baseline_v1"
+        baseline_daily.to_csv(OUT / "baseline_v1_portfolio.csv")
+
+        # Reference: VT overlay artifacts (provided for downstream
+        # experimentation; not used as the canonical baseline).
+        if BEST_ALPHA in leverage_by_alpha:
+            k_monthly = leverage_by_alpha[BEST_ALPHA].resample("ME").last()
+            k_monthly.name = "leverage"
+            k_monthly.to_csv(OUT / "baseline_v1_leverage_VTref.csv")
+            vt_daily = all_ports[f"a{BEST_ALPHA:g}_vtGBM"]
+            vt_daily.name = "baseline_v1_vt"
+            vt_daily.to_csv(OUT / "baseline_v1_portfolio_VTref.csv")
+
+        print(f"\nCanonical baseline-v1 outputs (α={BEST_ALPHA}, no VT):")
+        print(f"  outputs/baseline_v1_weights.csv          "
+              f"monthly weights (sum=1, long-only, cap=10%) -- CANONICAL")
+        print(f"  outputs/baseline_v1_portfolio.csv        "
+              f"daily portfolio returns -- CANONICAL")
+        print(f"  outputs/baseline_v1_leverage_VTref.csv   "
+              f"monthly vol-target k_t (reference, not in v1)")
+        print(f"  outputs/baseline_v1_portfolio_VTref.csv  "
+              f"VT-overlaid daily returns (reference, not in v1)")
 
     # Reference comparators.
     refs = {
