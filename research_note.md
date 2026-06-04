@@ -101,8 +101,22 @@ The expected ROI is monotonic in the list (1 > 2 > 3 > ...). The architectural f
 - [x] Channel 1, 2, 3 explored and characterized
 - [x] Structural diagnosis (effective rank, MI ceiling, OOS R², MVO error-maximization)
 - [x] Walk-forward discipline confirmed; single-shot results re-evaluated
-- [ ] Factor-Σ + shrinkage optimizer (next)
+- [x] Factor-Σ + α-shrinkage optimizer (`factor_optimizer.py`) — Sharpe 2.54 at α=0.10
+- [x] Walk-forward GBM vol-target on top (`factor_optimizer_vt.py`) — **Sharpe 2.64 at α=0.10 + VT (BEATS EW 2.56)**
 - [ ] FF6 + TSMOM data integration
-- [ ] VIX term structure / cross-asset vol features
 - [ ] Black-Litterman with R²-calibrated Ω
 - [ ] Final baseline documentation
+
+## Current best baseline (walk-forward, macro-only lookahead)
+
+| Component | Description |
+|---|---|
+| μ source | Walk-forward annual RF per strategy on 10 macro features |
+| Σ source | Factor model: SPY (market) + 4 statistical factors from residual PCA; recomputed each rebalance from trailing 252d |
+| Optimizer | Long-only MVO, sum=1, cap=10%, γ=50 |
+| Shrinkage | w_final = 0.10·w_MVO + 0.90·w_EW |
+| Vol target | Walk-forward GBM (17 features incl. VIX term + trailing vols); target σ = EW realized vol |
+
+Test result (2015-01 → 2022-05): **Sharpe 2.64**, ann ret 10.09%, ann vol 3.82%, max DD −2.6%.
+
+Reference points: equal_weight 2.56, no-lookahead MVO 2.28, walk-forward Channel-1-only 1.91, strategy-future ceiling 2.80.
