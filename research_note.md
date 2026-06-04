@@ -103,7 +103,11 @@ The expected ROI is monotonic in the list (1 > 2 > 3 > ...). The architectural f
 - [x] Walk-forward discipline confirmed; single-shot results re-evaluated
 - [x] Factor-Σ + α-shrinkage optimizer (`factor_optimizer.py`) — Sharpe 2.54 at α=0.10
 - [x] Walk-forward GBM vol-target on top (`factor_optimizer_vt.py`) — Sharpe 2.52 at α=0.10 + VT (no lift over no-VT version)
-  - **Note**: earlier draft of this note claimed Sharpe 2.64 with VT. That number was a windowing artifact — the GBM could only refit from ~2021 onwards (chicken-and-egg on the lagged-portfolio-vol feature), so the reported Sharpe was over the last ~17 months only. After fixing the vol-model training with an mvo_expanding train-period proxy, the full-period VT Sharpe is essentially equal to no-VT. **The canonical v1 baseline is the no-VT variant at Sharpe 2.54.**
+  - **Note**: earlier draft of this note claimed Sharpe 2.64 with VT. That number was a windowing artifact — the GBM could only refit from ~2021 onwards (chicken-and-egg on the lagged-portfolio-vol feature), so the reported Sharpe was over the last ~17 months only. After fixing the vol-model training with an mvo_expanding train-period proxy, the full-period VT Sharpe is essentially equal to no-VT. **The v1 baseline is the no-VT variant at Sharpe 2.54.**
+- [x] **Residualized-feature μ model (`residual_features.py`) — Sharpe 2.61 at α=0.30. baseline-v2.**
+  - Features are residualized against the market (ff_mkt_rf) using walk-forward OLS each year. The orthogonalization removes market-correlated noise that the market-neutral strategies cannot respond to. Cleaner μ inputs allow the optimal shrinkage α to move from 0.10 → 0.30 (more trust in the model), lifting Sharpe by +0.07.
+  - First baseline to beat full-universe equal weight (+0.05 Sharpe). Lift attribution in README.md.
+  - Residualizing against FF6 (vs market alone) helps less — strategies are market-neutral but not style-neutral, so over-orthogonalization removes real signal.
 - [ ] FF6 + TSMOM data integration
 - [ ] Black-Litterman with R²-calibrated Ω
 - [ ] Final baseline documentation
