@@ -61,14 +61,33 @@ python factor_optimizer_vt.py
 
 | Portfolio | Sharpe | Ann ret | Ann vol | Max DD |
 |---|---|---|---|---|
-| equal_weight (reference) | 2.56 | 9.15% | 3.58% | −4.1% |
-| **baseline_v1** (α=0.10, no VT) | **2.54** | 9.22% | 3.63% | −4.1% |
+| equal_weight, full universe (62 strategies, 1/62 weights) | **2.56** | 9.15% | 3.58% | −4.1% |
+| **baseline_v1** (α=0.10, no VT) — see below | **2.54** | 9.22% | 3.63% | −4.1% |
+| equal_weight within active mask (α=0.0 inside the framework) | 2.51 | 9.16% | 3.65% | −4.2% |
 | oracle_rf_singleshot (reference; not walk-forward) | 2.39 | 11.71% | 4.90% | −4.9% |
 | mvo_expanding (no-lookahead MVO) | 2.28 | 9.44% | 4.14% | −3.6% |
 | walk-forward Channel 1 alone (no shrinkage) | 1.91 | 9.76% | 5.10% | −5.9% |
 | vt_full_vol_tgtEW (strategy-future ceiling, INVALID — uses portfolio future vol) | 2.80 | 10.05% | 3.59% | −2.5% |
 
-The baseline-v1 sits ≈ at EW (−0.02 Sharpe) but represents a +0.26 Sharpe lift over the best no-lookahead MVO, with the architectural correction (shrinkage toward EW prior + factor-Σ) preventing the MVO error-maximization on noisy μ that would otherwise push Sharpe below 2.0.
+### How to read this — two EW baselines, not one
+
+There are two distinct "equal weight" reference numbers in this table, and the distinction matters:
+
+- **EW, full universe — Sharpe 2.56.** Hold all 62 strategies at 1/62, period. This is the unconstrained EW benchmark; the strategy menu is small enough that you could literally trade this.
+- **EW within active mask — Sharpe 2.51.** Within the framework, each rebalance excludes strategies whose RF μ-prediction is NaN (typically a small handful per month). This is also what α=0.0 produces inside the optimizer. Costs ≈ −0.05 Sharpe vs the full-universe EW.
+
+The framework's μ-channel tilt (α=0.10) is responsible for picking up **+0.03 Sharpe** above the active-mask EW (2.51 → 2.54). The remaining −0.02 Sharpe gap to the full-universe EW (2.54 vs 2.56) is the **cost of the active mask**, not a failure of the model.
+
+### Lift attribution (the "value of macro lookahead")
+
+| Comparison | Sharpe lift | Interpretation |
+|---|---|---|
+| baseline_v1 vs best no-lookahead MVO (`mvo_expanding`) | **+0.26** | The honest apples-to-apples comparison. This is the real "value of macro foresight" measured against a no-info MVO baseline. |
+| baseline_v1 vs full-universe EW | −0.02 | The macro lookahead cannot beat the free-lunch baseline of equal weighting (the menu is structured for EW to win — see effective rank ≈ 4 in `research_note.md`). |
+| baseline_v1 vs masked EW (= α=0.0 inside the framework) | +0.03 | The within-framework μ-tilt buys back about half the active-mask cost. |
+| baseline_v1 vs walk-forward Channel 1 alone (no shrinkage) | +0.63 | The **architectural value** of the shrinkage + factor-Σ. Without it, MVO error-maximizes on noisy μ and collapses below 2.0. |
+
+The most important number is **+0.63 over walk-forward Channel 1 alone** — the framework's primary job is preventing the noise-amplification failure mode of naive MVO. The 0.26 over no-lookahead MVO is the "real" macro foresight value. The 2.54 ≈ EW result is honest about how much macro info actually helps on this menu (very little, because the strategies were designed market-neutral *and* style-neutral).
 
 ## Reproducing all earlier experiments (optional)
 
