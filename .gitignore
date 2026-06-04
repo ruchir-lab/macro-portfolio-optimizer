@@ -1,5 +1,8 @@
-# Derived outputs (regenerable from scripts)
-outputs/
+# Note: outputs/ IS committed for v1 (snapshot of pipeline artifacts).
+# Re-running any script will regenerate / overwrite files there; treat
+# committed outputs as the v1 reference. Re-add this exclusion if outputs
+# grow large in future iterations.
+# outputs/
 
 # Python
 __pycache__/
